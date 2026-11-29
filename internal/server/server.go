@@ -49,6 +49,7 @@ type feedbackRequest struct {
 	RecallID string   `json:"recall_id"`
 	Reward   *float64 `json:"reward"`
 	Useful   []string `json:"useful"` // optional: ids of the returned memories that helped
+	Shown    []string `json:"shown"`  // optional: ids of the returned memories the caller displayed
 }
 
 // Config holds the settings of the HTTP API.
@@ -178,7 +179,11 @@ func New(store *memory.Store, cfg Config, log *slog.Logger) http.Handler {
 			http.Error(w, "too many useful ids", http.StatusBadRequest)
 			return
 		}
-		if err := store.Feedback(req.RecallID, *req.Reward, req.Useful); err != nil {
+		if len(req.Shown) > memory.MaxK {
+			http.Error(w, "too many shown ids", http.StatusBadRequest)
+			return
+		}
+		if err := store.FeedbackShown(req.RecallID, *req.Reward, req.Useful, req.Shown); err != nil {
 			writeError(w, log, err)
 			return
 		}

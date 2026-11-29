@@ -370,3 +370,28 @@ func TestSheds503WhenAtCapacity(t *testing.T) {
 		t.Errorf("after the slow request finished: %d, want 200", rec.Code)
 	}
 }
+
+func TestFeedbackShown(t *testing.T) {
+	h := newHandler(t, "")
+	rec := do(h, "POST", "/v1/memories", `{"namespace":"n","text":"window seat"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("remember: %d %s", rec.Code, rec.Body)
+	}
+	rec = do(h, "POST", "/v1/recall", `{"namespace":"n","query":"seat"}`)
+	var got memory.Recall
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK || len(got.Memories) != 1 {
+		t.Fatalf("recall: %d %s (%v)", rec.Code, rec.Body, err)
+	}
+	t.Run("unknown shown id", func(t *testing.T) {
+		rec := do(h, "POST", "/v1/feedback", `{"recall_id":"`+got.ID+`","reward":1,"shown":["unknown"]}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("feedback: %d %s, want 400", rec.Code, rec.Body)
+		}
+	})
+	t.Run("returned shown id", func(t *testing.T) {
+		rec := do(h, "POST", "/v1/feedback", `{"recall_id":"`+got.ID+`","reward":1,"shown":["`+got.Memories[0].ID+`"]}`)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("feedback: %d %s, want 204", rec.Code, rec.Body)
+		}
+	})
+}

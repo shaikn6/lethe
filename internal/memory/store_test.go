@@ -489,3 +489,44 @@ func TestNothingIsAcceptedAfterClose(t *testing.T) {
 		}
 	}
 }
+
+func TestFeedbackShownCreditsOnlyDisplayedMemories(t *testing.T) {
+	s := open(t, Options{})
+	for i := range 4 {
+		remember(t, s, Memory{Text: fmt.Sprintf("holiday plan option %d", i)})
+	}
+	r := recall(t, s, Query{Text: "holiday plan", K: 4, Explore: false})
+	if len(r.Memories) != 4 {
+		t.Fatalf("recall returned %d memories, want 4", len(r.Memories))
+	}
+	first, second, third := r.Memories[0].ID, r.Memories[1].ID, r.Memories[2].ID
+	shown := []string{first, second}
+	for _, tc := range []struct {
+		name          string
+		useful, shown []string
+	}{
+		{"unknown shown", nil, []string{"not-returned"}},
+		{"unshown useful", []string{third}, shown},
+		{"duplicate shown", nil, []string{first, first}},
+		{"empty shown", nil, []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := s.FeedbackShown(r.ID, 1, tc.useful, tc.shown); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("feedback = %v, want ErrInvalid", err)
+			}
+		})
+	}
+	if err := s.FeedbackShown(r.ID, 1, []string{first}, shown); err != nil {
+		t.Fatal(err)
+	}
+	sp := s.spaces["ns"]
+	for i, m := range r.Memories {
+		entry := sp.entries[sp.byID[m.ID]]
+		wantRecalls := [4]int{1, 1, 0, 0}
+		wantRewards := [4]float64{1, 0, 0, 0}
+		if int(entry.recalls) != wantRecalls[i] || entry.rewardSum != wantRewards[i] {
+			t.Errorf("memory %d: recalls = %d, rewardSum = %v, want %d, %v",
+				i, entry.recalls, entry.rewardSum, wantRecalls[i], wantRewards[i])
+		}
+	}
+}
