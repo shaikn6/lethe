@@ -112,15 +112,22 @@ class Lethe:
         ]
         return Recall(id=out["recall_id"], memories=memories)
 
-    def feedback(self, recall_id: str, reward: float, *, useful: Sequence[str] | None = None) -> None:
+    def feedback(
+        self, recall_id: str, reward: float, *,
+        useful: Sequence[str] | None = None, shown: Sequence[str] | None = None,
+    ) -> None:
         """Tell the server how much a recall helped, from 0 to 1.
 
         ``useful`` names the returned memories that were actually used, for
         example the ones the agent cited. It makes learning much faster.
+        ``shown`` names the ids the caller actually displayed, so memories
+        fetched but never shown are not recorded as unhelpful.
         """
         body: dict = {"recall_id": recall_id, "reward": reward}
         if useful is not None:
             body["useful"] = list(useful)
+        if shown is not None:
+            body["shown"] = list(shown)
         self._post("/v1/feedback", body)
 
     def forget(self, memory_id: str) -> None:

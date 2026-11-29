@@ -689,6 +689,12 @@ func (s *Store) eachNeighbor(sp *space, doc uint32, visit func(neighbor uint32, 
 // record cannot be written, the policy is put back as it was and the recall
 // stays open, so the caller can retry and RAM never runs ahead of disk.
 func (s *Store) Feedback(recallID string, reward float64, useful []string) error {
+	return s.FeedbackShown(recallID, reward, useful, nil)
+}
+
+// FeedbackShown limits credit to the returned memories the caller displayed.
+// A nil shown slice credits the entire returned slate.
+func (s *Store) FeedbackShown(recallID string, reward float64, useful, shown []string) error {
 	if math.IsNaN(reward) || reward < 0 || reward > 1 {
 		return fmt.Errorf("%w: reward must be between 0 and 1", ErrInvalid)
 	}
@@ -705,8 +711,33 @@ func (s *Store) Feedback(recallID string, reward float64, useful []string) error
 		return ErrNotFound
 	}
 	p := el.Value.(*pending)
-	ids := make([]string, len(p.slate))
-	for i, at := range p.slate {
+	slate := p.slate
+	if shown != nil {
+		if len(shown) == 0 {
+			return fmt.Errorf("%w: shown must name at least one memory", ErrInvalid)
+		}
+		remaining := make(map[string]bool, len(shown))
+		for _, id := range shown {
+			if remaining[id] {
+				return fmt.Errorf("%w: duplicate shown memory %q", ErrInvalid, id)
+			}
+			remaining[id] = true
+		}
+		slate = make([]int, 0, len(shown))
+		for _, at := range p.slate {
+			if remaining[p.ids[at]] {
+				slate = append(slate, at)
+				delete(remaining, p.ids[at])
+			}
+		}
+		for _, id := range shown {
+			if remaining[id] {
+				return fmt.Errorf("%w: memory %q was not returned by this recall", ErrInvalid, id)
+			}
+		}
+	}
+	ids := make([]string, len(slate))
+	for i, at := range slate {
 		ids[i] = p.ids[at]
 	}
 	var itemRewards []float64
@@ -723,7 +754,7 @@ func (s *Store) Feedback(recallID string, reward float64, useful []string) error
 
 	before := *s.policy
 	if p.explore {
-		s.policy.Update(p.features, p.slate, reward, itemRewards)
+		s.policy.Update(p.features, slate, reward, itemRewards)
 	}
 	if s.journal != nil {
 		err := s.journal.append(record{Learn: &learnEntry{
