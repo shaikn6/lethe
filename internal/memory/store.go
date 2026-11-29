@@ -712,6 +712,7 @@ func (s *Store) FeedbackShown(recallID string, reward float64, useful, shown []s
 	}
 	p := el.Value.(*pending)
 	slate := p.slate
+	var mask []bool
 	if shown != nil {
 		if len(shown) == 0 {
 			return fmt.Errorf("%w: shown must name at least one memory", ErrInvalid)
@@ -724,8 +725,10 @@ func (s *Store) FeedbackShown(recallID string, reward float64, useful, shown []s
 			remaining[id] = true
 		}
 		slate = make([]int, 0, len(shown))
-		for _, at := range p.slate {
+		mask = make([]bool, len(p.slate))
+		for slot, at := range p.slate {
 			if remaining[p.ids[at]] {
+				mask[slot] = true
 				slate = append(slate, at)
 				delete(remaining, p.ids[at])
 			}
@@ -754,7 +757,7 @@ func (s *Store) FeedbackShown(recallID string, reward float64, useful, shown []s
 
 	before := *s.policy
 	if p.explore {
-		s.policy.Update(p.features, slate, reward, itemRewards)
+		s.policy.UpdateShown(p.features, p.slate, mask, reward, itemRewards)
 	}
 	if s.journal != nil {
 		err := s.journal.append(record{Learn: &learnEntry{

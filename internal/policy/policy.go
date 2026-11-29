@@ -121,10 +121,31 @@ func (p *Policy) Sample(cands []Features, k int, rng *rand.Rand) []int {
 // with its own reward; otherwise every position shares reward. Slates that
 // refer to unknown candidates and non-finite rewards are ignored.
 func (p *Policy) Update(cands []Features, slate []int, reward float64, itemRewards []float64) {
+	p.UpdateShown(cands, slate, nil, reward, itemRewards)
+}
+
+// UpdateShown replays every draw, but only shown slots contribute gradients.
+// A nil mask shows all slots; itemRewards follows the shown slots in slate order.
+func (p *Policy) UpdateShown(cands []Features, slate []int, shown []bool, reward float64, itemRewards []float64) {
 	if len(slate) == 0 || math.IsNaN(reward) || math.IsInf(reward, 0) {
 		return
 	}
-	if itemRewards != nil && len(itemRewards) != len(slate) {
+	shownCount := len(slate)
+	if shown != nil {
+		if len(shown) != len(slate) {
+			return
+		}
+		shownCount = 0
+		for _, show := range shown {
+			if show {
+				shownCount++
+			}
+		}
+		if shownCount == 0 {
+			return
+		}
+	}
+	if itemRewards != nil && len(itemRewards) != shownCount {
 		return
 	}
 	chosen := make(map[int]bool, len(slate))
@@ -147,7 +168,19 @@ func (p *Policy) Update(cands []Features, slate []int, reward float64, itemRewar
 	}
 	var grad Features
 	var itemMean float64
+	itemSlot := 0
 	for slot, pick := range slate {
+		if shown != nil && !shown[slot] {
+			// An unshown pick earns no gradient, but it still left the pool
+			// before the next draw, so later shown slots see the right pool.
+			for i, cand := range remaining {
+				if cand == pick {
+					remaining = append(remaining[:i], remaining[i+1:]...)
+					break
+				}
+			}
+			continue
+		}
 		probs := p.probabilities(cands, remaining)
 		at := 0
 		var expected Features
@@ -165,12 +198,16 @@ func (p *Policy) Update(cands []Features, slate []int, reward float64, itemRewar
 		share := fromPolicy / (fromPolicy + p.Epsilon/float64(len(remaining)))
 		advantage := reward - p.Baseline
 		if itemRewards != nil {
-			r := clamp01(itemRewards[slot])
+			r := clamp01(itemRewards[itemSlot])
 			advantage = r - p.ItemBaseline
-			itemMean += r / float64(len(slate))
+			itemMean += r / float64(shownCount)
 		}
 		for j := range grad {
 			grad[j] += advantage * share * (cands[pick][j] - expected[j]) / p.Temperature
+		}
+		itemSlot++
+		if itemSlot == shownCount {
+			break // later picks are all unshown and change nothing
 		}
 		remaining = append(remaining[:at], remaining[at+1:]...)
 	}
