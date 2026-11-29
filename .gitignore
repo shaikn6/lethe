@@ -1,0 +1,14 @@
+data/
+.venv/
+__pycache__/
+*.pyc
+bin/
+runs/
+.pytest_cache/
+*.journal
+
+.terraform/
+*.tfstate*
+.terraform.lock.hcl
+
+HANDOFF.md
