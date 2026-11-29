@@ -169,3 +169,80 @@ func TestExplorationFindsCandidatesTheCurrentWeightsIgnore(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateShown(t *testing.T) {
+	cands := []Features{feat(.8, .1, .3), feat(.2, .9, .4), feat(.5, .3, .9), feat(.1, .6, .2), feat(.7, .4, .5)}
+	slate := []int{2, 0, 3}
+	for _, items := range [][]float64{nil, {.9, .2}} {
+		label := "/slate-reward"
+		if items != nil {
+			label = "/item-rewards"
+		}
+		for _, tc := range []struct {
+			name     string
+			mask     []bool
+			filtered []int
+			equal    bool
+		}{
+			{"prefix", []bool{true, true, false}, slate[:2], true},
+			{"non-prefix", []bool{true, false, true}, []int{2, 3}, false},
+		} {
+			t.Run(tc.name+label, func(t *testing.T) {
+				p := New()
+				// Start with nonzero moments to check the entire optimizer state.
+				p.Update(cands, slate, .7, nil)
+				other := *p
+				p.UpdateShown(cands, slate, tc.mask, .8, items)
+				other.Update(cands, tc.filtered, .8, items)
+				if tc.equal && *p != other {
+					t.Fatalf("prefix update differs: got %+v, want %+v", *p, other)
+				}
+				if !tc.equal && p.Weights == other.Weights {
+					t.Fatal("non-prefix update used the filtered draw sequence")
+				}
+			})
+		}
+	}
+	// A nil mask must reproduce the original Update exactly. These numbers were
+	// produced by Update before UpdateShown existed.
+	golden := []struct {
+		items        []float64
+		weights      Features
+		itemBaseline float64
+	}{
+		{nil, Features{2.019999994349239, 1.980000000548177, 0.019999997028450914}, 0},
+		{[]float64{.9, .2, .6}, Features{1.9800000014320265, 1.9800000003771723, 0.01999999953041755}, 0.028333333333333335},
+	}
+	for _, g := range golden {
+		p := New()
+		p.UpdateShown(cands, slate, nil, .8, g.items)
+		if p.Weights != g.weights || p.Baseline != 0.515 || p.ItemBaseline != g.itemBaseline || p.Updates != 1 {
+			t.Fatalf("nil mask drifted from the original Update: %+v", *p)
+		}
+	}
+}
+
+func TestUpdateShownIgnoresInvalidMasks(t *testing.T) {
+	cands := []Features{feat(1, 0, 0), feat(0, 1, 0), feat(.5, .5, 1)}
+	for _, tc := range []struct {
+		name  string
+		mask  []bool
+		items []float64
+	}{
+		{"wrong length", []bool{true}, nil},
+		{"empty", []bool{}, nil},
+		{"none shown", []bool{false, false, false}, nil},
+		{"wrong item count", []bool{true, false, true}, []float64{1, 0, 1}},
+		{"empty items", []bool{true, false, true}, []float64{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := New()
+			p.Update(cands, []int{0, 1}, .8, nil)
+			before := *p
+			p.UpdateShown(cands, []int{0, 1, 2}, tc.mask, .8, tc.items)
+			if *p != before {
+				t.Fatal("invalid mask changed policy")
+			}
+		})
+	}
+}

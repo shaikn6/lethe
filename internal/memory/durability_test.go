@@ -425,3 +425,54 @@ func TestCompactionDoesNotWriteThroughAPlantedLink(t *testing.T) {
 		t.Fatalf("journal is not a regular file after compaction: %v %v", info, err)
 	}
 }
+
+func TestFeedbackShownNonPrefixSurvivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store.journal")
+	s := open(t, Options{JournalPath: path})
+	for i := range 5 {
+		remember(t, s, Memory{Text: fmt.Sprintf("topic note %d", i), Embedding: []float32{float32(i), 1}})
+	}
+	r := recall(t, s, Query{Text: "topic note", Embedding: []float32{1, 1}, K: 3, Explore: true})
+	if len(r.Memories) != 3 {
+		t.Fatalf("got %d memories, want 3", len(r.Memories))
+	}
+	p := s.waiting[r.ID].Value.(*pending)
+	want := *s.policy
+	want.UpdateShown(p.features, p.slate, []bool{true, false, true}, .8, []float64{1, 0})
+	before := s.policy.Weights
+	// Reverse the supplied IDs to verify rewards still follow slate order.
+	if err := s.FeedbackShown(r.ID, .8, []string{r.Memories[0].ID}, []string{r.Memories[2].ID, r.Memories[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if *s.policy != want || s.policy.Weights == before {
+		t.Fatalf("policy did not apply the masked update: got %+v, want %+v", *s.policy, want)
+	}
+	sp := s.spaces["ns"]
+	for _, e := range sp.entries {
+		wantRecalls, wantReward := 0, 0.0
+		if e.ID == r.Memories[0].ID || e.ID == r.Memories[2].ID {
+			wantRecalls = 1
+		}
+		if e.ID == r.Memories[0].ID {
+			wantReward = 1
+		}
+		if int(e.recalls) != wantRecalls || e.rewardSum != wantReward {
+			t.Fatalf("credit for %s = %d, %v; want %d, %v", e.ID, e.recalls, e.rewardSum, wantRecalls, wantReward)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := open(t, Options{JournalPath: path})
+	got := reopened.policy
+	if got.Weights != want.Weights || got.Baseline != want.Baseline || got.ItemBaseline != want.ItemBaseline || got.Updates != want.Updates {
+		t.Fatalf("learned state after restart = %+v, want %+v", *got, want)
+	}
+	for id, doc := range sp.byID {
+		before := sp.entries[doc]
+		after := reopened.spaces["ns"].entries[reopened.spaces["ns"].byID[id]]
+		if after.recalls != before.recalls || after.rewardSum != before.rewardSum {
+			t.Fatalf("credit changed after restart for %s: got %d, %v; want %d, %v", id, after.recalls, after.rewardSum, before.recalls, before.rewardSum)
+		}
+	}
+}
