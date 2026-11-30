@@ -819,7 +819,7 @@ func (s *Store) SetWeights(weights policy.Features) error {
 	s.learnMu.Lock()
 	defer s.learnMu.Unlock()
 	if s.journal != nil {
-		err := s.journal.append(record{Learn: &learnEntry{Weights: weights, Baseline: 0.5, Updates: s.policy.Updates}})
+		err := s.journal.append(record{Learn: &learnEntry{Weights: weights, Baseline: 0.5, ItemBaseline: s.policy.ItemBaseline, Updates: s.policy.Updates}})
 		if err != nil {
 			s.journalErrors.Add(1)
 			return fmt.Errorf("journal write failed: %w", err)
