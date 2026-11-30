@@ -92,12 +92,15 @@ func main() {
 		}
 	}()
 
+	// A listener that dies on its own (bad or busy address) is a failed run,
+	// not a clean shutdown; it must reach the exit code below.
+	failed := false
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		log.Error("server stopped", "error", err)
+		failed = true
 	}
 	// Order matters: the store closes first so nothing can emit an event or
 	// touch the journal afterwards, then the event stream drains.
-	failed := false
 	if err := store.Close(); err != nil {
 		log.Error("close store", "error", err)
 		failed = true
